@@ -1,0 +1,225 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: settlex-org1
+  labels:
+    app.kubernetes.io/part-of: settlex-msme
+    managed-by: npci-falcon
+---
+# 1. KeyDB — Org-scoped shared in-memory transient store between Lite Peers and Committing Peer
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keydb-org1
+  namespace: settlex-org1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keydb-org1
+  template:
+    metadata:
+      labels:
+        app: keydb-org1
+    spec:
+      containers:
+        - name: keydb
+          image: eqalpha/keydb:latest
+          args: ["keydb-server", "--server-threads", "4", "--appendonly", "yes"]
+          ports:
+            - containerPort: 6379
+              name: resp
+          resources:
+            requests: { cpu: "500m", memory: "512Mi" }
+            limits: { cpu: "2000m", memory: "2Gi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keydb-org1
+  namespace: settlex-org1
+spec:
+  selector:
+    app: keydb-org1
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: resp
+---
+# 2. Stateless Validation Service (VSCC Pool) — Horizontal ECDSA signature & policy verification
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drunix-vs-org1
+  namespace: settlex-org1
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: drunix-vs-org1
+  template:
+    metadata:
+      labels:
+        app: drunix-vs-org1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9464"
+    spec:
+      containers:
+        - name: validation-service
+          image: npcioss/drunix-vscc:1.0.0
+          ports:
+            - containerPort: 7071
+              name: grpc
+            - containerPort: 9464
+              name: metrics
+          resources:
+            requests: { cpu: "500m", memory: "512Mi" }
+            limits: { cpu: "2000m", memory: "1Gi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: drunix-vs-org1
+  namespace: settlex-org1
+spec:
+  selector:
+    app: drunix-vs-org1
+  ports:
+    - port: 7071
+      targetPort: 7071
+      name: grpc
+    - port: 9464
+      targetPort: 9464
+      name: metrics
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: drunix-vs-org1-hpa
+  namespace: settlex-org1
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: drunix-vs-org1
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+# 3. Stateless Lite Peer Pool — Endorsement simulation only (zero local ledger PVC)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drunix-lp-org1
+  namespace: settlex-org1
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: drunix-lp-org1
+  template:
+    metadata:
+      labels:
+        app: drunix-lp-org1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9444"
+    spec:
+      containers:
+        - name: lite-peer
+          image: npcioss/drunix-peer:1.0.0
+          env:
+            - name: CORE_PEER_LOCALMSPID
+              value: Org1MSP
+            - name: CORE_OPERATIONS_LISTENADDRESS
+              value: 0.0.0.0:9444
+            - name: CORE_METRICS_PROVIDER
+              value: prometheus
+            - name: KEYDB_ADDRESS
+              value: keydb-org1.settlex-org1.svc.cluster.local:6379
+          ports:
+            - containerPort: 7051
+              name: grpc
+            - containerPort: 9444
+              name: metrics
+          resources:
+            requests: { cpu: "500m", memory: "1Gi" }
+            limits: { cpu: "2000m", memory: "2Gi" }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: drunix-lp-org1-hpa
+  namespace: settlex-org1
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: drunix-lp-org1
+  minReplicas: 2
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+---
+# 4. Committing Peer StatefulSet — Sequential MVCC checks + YugabyteDB world-state commit
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: drunix-cp-org1
+  namespace: settlex-org1
+spec:
+  serviceName: drunix-cp-org1
+  replicas: 1
+  selector:
+    matchLabels:
+      app: drunix-cp-org1
+  template:
+    metadata:
+      labels:
+        app: drunix-cp-org1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9454"
+    spec:
+      containers:
+        - name: committing-peer
+          image: npcioss/drunix-peer:1.0.0
+          env:
+            - name: CORE_PEER_LOCALMSPID
+              value: Org1MSP
+            - name: CORE_OPERATIONS_LISTENADDRESS
+              value: 0.0.0.0:9454
+            - name: CORE_METRICS_PROVIDER
+              value: prometheus
+            - name: KEYDB_ADDRESS
+              value: keydb-org1.settlex-org1.svc.cluster.local:6379
+            - name: VALIDATION_SERVICE_ENDPOINT
+              value: drunix-vs-org1.settlex-org1.svc.cluster.local:7071
+          ports:
+            - containerPort: 7061
+              name: grpc
+            - containerPort: 9454
+              name: metrics
+          volumeMounts:
+            - name: ledger-data
+              mountPath: /var/hyperledger/production
+  volumeClaimTemplates:
+    - metadata:
+        name: ledger-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 100Gi

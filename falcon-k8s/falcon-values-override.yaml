@@ -1,0 +1,75 @@
+# SettleX-MSME — NPCI Falcon Helm Values Overlay for Drunix 5-Component Runtime
+# Extends standard npci/falcon Hyperledger Fabric charts with decoupled Lite Peer,
+# Stateless Validation Service, KeyDB transient store, and YugabyteDB world state.
+
+global:
+  channelName: settlexchannel
+  chaincodeName: settlex-cc
+  imageRegistry: docker.io/npcioss
+  drunixVersion: "1.0.0"
+  stateDatabase: yugabyte
+
+organizations:
+  exporterAggregator:
+    mspId: Org1MSP
+    domain: org1.settlex.npci.internal
+    # Asymmetric 4:1 Lite-to-Committing ratio for high-concurrency MSME ERP/API bursts
+    litePeer:
+      replicas: 4
+      autoscaling:
+        enabled: true
+        minReplicas: 2
+        maxReplicas: 12
+        targetCPUUtilizationPercentage: 65
+    committingPeer:
+      replicas: 1
+      storageClass: gp3-iops
+      storageSize: 100Gi
+    validationService:
+      replicas: 2
+      autoscaling:
+        enabled: true
+        minReplicas: 2
+        maxReplicas: 8
+        targetCPUUtilizationPercentage: 70
+    keydb:
+      enabled: true
+      image: eqalpha/keydb:latest
+      threads: 4
+      memoryLimit: 2Gi
+    yugabyte:
+      host: yugabyte-org1-ysql.settlex-org1.svc.cluster.local
+      port: 5433
+
+  citiFXTreasury:
+    mspId: Org2MSP
+    domain: org2.settlex.citi.internal
+    litePeer:
+      replicas: 2
+      autoscaling:
+        enabled: true
+        minReplicas: 2
+        maxReplicas: 6
+    committingPeer:
+      replicas: 1
+      storageSize: 100Gi
+    validationService:
+      replicas: 2
+    keydb:
+      enabled: true
+      threads: 4
+    yugabyte:
+      host: yugabyte-org2-ysql.settlex-org2.svc.cluster.local
+      port: 5433
+
+  npciRegulatoryObserver:
+    mspId: Org4MSP
+    domain: observer.settlex.npci.internal
+    litePeer:
+      replicas: 0 # Read-only audit observer: zero endorsement workload
+    committingPeer:
+      replicas: 1
+    validationService:
+      replicas: 1
+    yugabyte:
+      readReplicaEnabled: true

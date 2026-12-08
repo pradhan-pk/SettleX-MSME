@@ -1,34 +1,25 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
+# Cloned NPCI Drunix runtime & generated crypto/channel artifacts (users clone via README)
+drunix/
+
+# Go vendored modules & build outputs (rebuilt via go mod vendor / go build)
+chaincode/vendor/
+*.tar.gz
 *.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-
-# Test binary, built with `go test -c`
-*.test
-
-# Code coverage profiles and other test artifacts
 *.out
-coverage.html
-coverage.txt
-coverage.xml
-*.coverprofile
-profile.cov
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
+# Python & Conda
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
 
-# Go workspace file
-go.work
-go.work.sum
-
-# env file
+# Environment & Secrets
 .env
+*.pem
+*_sk
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# macOS & Editors
+.DS_Store
+.vscode/
+.idea/
